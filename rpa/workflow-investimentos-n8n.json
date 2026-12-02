@@ -1,0 +1,331 @@
+{
+  "name": "My workflow 8",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "Clientes",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1376,
+        0
+      ],
+      "id": "4bef51e7-b284-4be6-a758-8df3e3a58f0d",
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        512,
+        0
+      ],
+      "id": "c57cb5de-d0d6-4af3-879e-283e69308e53",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/acemarM/dio-lab-assistente-investimentos-rpa-n8n/main/docs/data.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -1152,
+        0
+      ],
+      "id": "1def8b48-5a11-40f6-8fe2-c5464d54f168",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lê o conteúdo do ficheiro binário recebido do HTTP Request\nconst binaryBuffer = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst text = binaryBuffer.toString('utf-8');\n\nconst lines = text.split(/\\r?\\n/).map(l => l.trim()).filter(Boolean);\nconst headers = lines[0].split(\",\").map(h => h.trim());\n\nconst investimentos = lines.slice(1).map(line => {\n  const cols = line.split(\",\").map(c => c.trim());\n  const obj = {};\n  headers.forEach((h, i) => obj[h] = cols[i] ?? \"\");\n\n  // normaliza minimo para número\n  obj.minimo = Number(String(obj.minimo).replace(/[^\\d]/g, \"\")) || 0;\n\n  return obj;\n});\n\nreturn [{ json: { investimentos } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -960,
+        0
+      ],
+      "id": "13a424d0-b317-468d-a88f-7d8047f8b1d7",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -800,
+        -160
+      ],
+      "id": "7ce4d4d0-25b2-4086-b31f-f1a8bcea95e4",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "const itens = $input.all();\n\n// Extrai os clientes e investimentos vindos do Merge/Webhook (aceitando maiúscula e minúscula)\nlet clientes = [];\nlet investimentos = [];\n\nfor (const item of itens) {\n  const dados = item.json.body ? item.json.body : item.json;\n  const listaClientes = Array.isArray(dados.Clientes)\n    ? dados.Clientes\n    : Array.isArray(dados.clientes)\n      ? dados.clientes\n      : [];\n  const listaInvestimentos = Array.isArray(dados.Investimentos)\n    ? dados.Investimentos\n    : Array.isArray(dados.investimentos)\n      ? dados.investimentos\n      : [];\n\n  clientes = clientes.concat(listaClientes);\n  investimentos = investimentos.concat(listaInvestimentos);\n}\n\n// Função para converter texto de saldo (ex: \"R$ 12.500,00\") em número\nfunction parseSaldo(valor) {\n  if (typeof valor === 'number') return valor;\n  if (!valor) return 0;\n  return parseFloat(\n    String(valor)\n      .replace('R$', '')\n      .replace(/\\./g, '')\n      .replace(',', '.')\n      .trim()\n  ) || 0;\n}\n\n// Função para sortear uma das mensagens geradas\nfunction pick(lista) {\n  return lista[Math.floor(Math.random() * lista.length)];\n}\n\nconst resultados = clientes.map((c) => {\n  const saldoNum = parseSaldo(c.saldo);\n  const perfil = c.perfil || 'Conservador';\n\n  // Busca investimento compatível com o perfil (ou usa padrão caso não venha na lista)\n  let escolhido = investimentos.find(\n    (inv) => (inv.perfil || '').toLowerCase() === perfil.toLowerCase()\n  ) || {\n    perfil: perfil,\n    produto: perfil === 'Conservador' ? 'CDB Liquidez Diária' : perfil === 'Moderado' ? 'Fundo Multimercado' : 'Ações / ETF',\n    minimo: 1000,\n    rentabilidade: perfil === 'Conservador' ? '12.5%' : perfil === 'Moderado' ? '14.2%' : '18.0%'\n  };\n\n  const atendeMinimo = saldoNum >= (escolhido.minimo || 0);\n  const motivo = atendeMinimo ? 'saldo_ok' : 'saldo_insuficiente';\n\n  // Gera as 3 variações de mensagem conforme o print\n  const mensagens = atendeMinimo\n    ? [\n        `Olá ${c.nome}! Pelo seu perfil (${perfil}), uma boa opção é **${escolhido.produto}** (mínimo R$ ${escolhido.minimo},00). Com seu saldo atual (${c.saldo}), você já consegue investir. Rentabilidade: ${escolhido.rentabilidade}`,\n        `Oi ${c.nome}! Recomendação para perfil ${perfil}: **${escolhido.produto}** (mínimo R$ ${escolhido.minimo},00). Seu saldo (${c.saldo}) já atende o mínimo. Rentabilidade: ${escolhido.rentabilidade}`,\n        `${c.nome}, indo direto ao ponto: para o perfil ${perfil}, **${escolhido.produto}** (mínimo R$ ${escolhido.minimo},00). Você tem ${c.saldo}, então dá pra aplicar. Rentabilidade: ${escolhido.rentabilidade}`\n      ]\n    : [\n        `Olá ${c.nome}! Para o seu perfil (${perfil}), recomendamos **${escolhido.produto}**, mas o aporte mínimo é R$ ${escolhido.minimo},00 (seu saldo atual é ${c.saldo}).`\n      ];\n\n  return {\n    nome: c.nome,\n    email: c.email,\n    perfil: perfil,\n    saldo_texto: c.saldo,\n    saldo_num: saldoNum,\n    recomendacao: escolhido,\n    motivo: motivo,\n    mensagens: mensagens,\n    mensagem_escolhida: pick(mensagens)\n  };\n});\n\nreturn [\n  {\n    json: {\n      ok: true,\n      total_clientes: resultados.length,\n      total_investimentos: investimentos.length,\n      resultados: resultados\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        0
+      ],
+      "id": "d7978750-b07a-4e8f-b6b0-d6816f9b759e",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer SUA_CHAVE_GROQ_AQUI"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"openai/gpt-oss-120b\",\n  \"temperature\": 0.3,\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Responde exclusivamente em JSON válido com as chaves subject, text_body e html_body.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"Gera uma recomendação de investimento personalizada e um e-mail com base nestes dados: Nome: {{ $json.nome }}, Perfil: {{ $json.perfil }}, Saldo: {{ $json.saldo_texto }} ({{ $json.saldo_num }}), Produto: {{ $json.recomendacao.produto }}, Mínimo: {{ $json.recomendacao.minimo }}, Rentabilidade: {{ $json.recomendacao.rentabilidade }}, Motivo: {{ $json.motivo }}.\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -256,
+        -112
+      ],
+      "id": "bd57f538-a110-4eb1-b8a9-730904d1ebdc",
+      "name": "HTTP Request1"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "resultados",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        -448,
+        0
+      ],
+      "id": "f66b74c7-669c-4543-8517-022aeba2d736",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "jsCode": "const groqItems = $input.all();\nconst clienteItems = $('Split Out').all();\n\nreturn groqItems.map((item, index) => {\n  const rawContent = item.json?.choices?.[0]?.message?.content || '{}';\n  let parsed = {};\n\n  try {\n    const cleanJson = rawContent.replace(/```json|```/g, '').trim();\n    parsed = JSON.parse(cleanJson);\n  } catch (e) {\n    parsed = {\n      subject: 'Erro ao interpretar JSON',\n      text_body: rawContent,\n      html_body: `<p>${rawContent}</p>`\n    };\n  }\n\n  const c = clienteItems[index]?.json || {};\n\n  return {\n    json: {\n      ok: true,\n      to: c.email || c.email_to || '',\n      subject: parsed.subject || '',\n      text_body: parsed.text_body || '',\n      html_body: parsed.html_body || '',\n      meta: {\n        nome: c.nome || '',\n        perfil: c.perfil || '',\n        produto: c.recomendacao?.produto || '',\n        minimo: c.recomendacao?.minimo || '',\n        rentabilidade: c.recomendacao?.rentabilidade || '',\n        motivo: c.motivo || ''\n      }\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -80,
+        0
+      ],
+      "id": "e7eac390-5a20-4ae3-8e7a-42e635a1a2d0",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html_body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        320,
+        0
+      ],
+      "id": "18b75c7a-66a5-4a8d-924a-e4a0e7c232a5",
+      "name": "Send a message"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "8370fb98-0beb-4a1d-9a77-9c8397294ad1",
+              "leftValue": "={{ $json.to }}",
+              "rightValue": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        96,
+        0
+      ],
+      "id": "155f941c-4a3f-4fd5-a54d-b0eb4555faab",
+      "name": "If"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook": {
+      "main": [
+        []
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
